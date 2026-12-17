@@ -30,6 +30,7 @@ from hyper_parallel.models.adapter_spec import ModelAdapterSpec
 from hyper_parallel.models.registry import register_custom_model
 
 from . import TRAINING_ARCHITECTURE, TRAINING_MODEL_TYPE
+from .components.encoder_parallel import get_encoder_parallel_spec
 from .components.linear_attention import GlmKimiDeltaAttention
 
 __all__ = ["GlmKimiDeltaAttention", "MODEL_SPEC", "model_sharding", "configure_activation_checkpointing"]
@@ -173,6 +174,7 @@ def configure_activation_checkpointing(model: nn.Module) -> None:
 
 MODEL_SPEC = ModelAdapterSpec(
     architecture=TRAINING_ARCHITECTURE, model_type=TRAINING_MODEL_TYPE,
+    encoder_parallel=get_encoder_parallel_spec,
     sharding=model_sharding,
     activation_checkpointing=configure_activation_checkpointing,
 )
