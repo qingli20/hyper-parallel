@@ -16,6 +16,42 @@
 | [validation.py](validation.py) 与 [recipes/validation.yaml](recipes/validation.yaml) | 离线结构、主干与 MTP 对照 |
 | [precision.md](precision.md) 与 [recipes/](recipes/) | 裁剪配置、数据准备、逐步训练及误差比较 |
 
+## 图片编码器并行
+
+[四卡视觉并行配方](recipes/train_encoder_parallel.yaml) 使用 TP1、PP1、CP2、EP2、FSDP4 和单样本微批。
+沿用下方训练命令，将配置路径改成该文件，并设置本地模型和数据路径。
+[默认训练配方](recipes/train.yaml) 保持原来的图片和视频处理方式。开启视觉并行后支持纯文本和图片，
+暂不支持视频、序列并行、loss 并行和通信重叠。全局序列长度必须能被 CP 度数整除。
+
+[视觉适配器](components/encoder_parallel.py) 在源端读取全局图片占位符，按图片网格校验合并后的长度。
+只发送本地 Patch，保留全局网格用于多模态位置编码。Decoder 完成 PLE 输入准备和 CP 切分后，
+将路由到本卡的图片特征写入对应区间，再进入解码层。视觉参数布局沿用模型的原生声明。
+
+| accelerator.encoder_parallel 选项 | 配方值 | 用途 |
+| --- | --- | --- |
+| encoder_cp_size | 2 | 必须整除视觉注意力头数及可用的 CP 组大小 |
+| packed_attention | true | 整批交换 Q、K、V，每张图独立计算注意力 |
+| projector_mode | sharded_dispatch | 按完整空间块分配 Merger，可切换为 leader |
+| balance_cost | encoder_flops | 用视觉 Transformer 估算计算量分桶，可切换为 attention |
+
+运行双卡测试前先确认 Linux、HCCL 和 torch_npu 环境可用。
+
+```bash
+python -m pytest -vs tests/torch/encoder_parallel/test_qwen4_exp_encoder_parallel.py -k cp2_packed_sharded
+```
+
+使用[精度指南](precision.md)中的准备步骤生成同一个初始权重和 COCO 批次。以下两个回放使用相同的
+八卡拓扑（DP4、CP2、EP2），每个数据副本一条样本，沿用回放脚本关闭 MTP 的设置。
+四卡训练配方另需验证开启 MTP 的完整训练。
+
+```bash
+for case in vision_base vision_parallel; do
+  python -m torch.distributed.run --standalone --nproc-per-node=8 \
+    "$A/run_precision.py" "$case" "$V/init.pt" "$V/vision" --coco "$V/coco.pt" --steps 500 || exit 1
+done
+python "$A/compare_precision.py" "$V/vision" --vision --coco --steps 500
+```
+
 ## 模型边界
 
 从 `hyper_parallel.models.qwen4_exp` 导入同名的 Qwen4ExpPreTrainedModel、Qwen4ExpVisionModel、
